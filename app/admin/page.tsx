@@ -1,752 +1,488 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import BottomNav from "../components/BottomNav";
 import { supabase } from "../lib/supabase";
+import {
+  clearAdminActiveEvent,
+  setActiveEvent,
+  setAdminActiveEvent,
+} from "../lib/activeEvents";
 
-const PICKS_KEY = "fight-pickem-picks";
-const RESULTS_KEY = "fight-pickem-results";
-const TIEBREAKER_KEY = "fight-pickem-tiebreaker";
-const ARCHIVE_KEY = "fight-pickem-archive";
-const ADMIN_PASSWORD = "1234";
-const AUTH_KEY = "fight-pickem-admin-auth";
-const AUTH_TIME_MS = 2 * 60 * 60 * 1000;
+type EventVisibility = "public" | "private";
 
-type Fight = {
-  fighterA: string;
-  fighterB: string;
-  weightClass: string;
-  rounds: string;
+type AdminEvent = {
+  id: number;
+  name: string;
+  code: string;
+  sport: string;
+  date: string;
+  venue: string;
+  status: string;
+  picksOpen: boolean;
+  fightsCount: number;
+  visibility: EventVisibility;
+  role: "owner" | "admin";
+  createdBy: string | null;
 };
-
-type Result = {
-  winner: string;
-  method: string;
-  round: string;
-};
-
-type EventStatus = "open" | "locked" | "complete";
 
 export default function AdminPage() {
-  const loadedRef = useRef(false);
-
-  const [eventName, setEventName] = useState("Cage Of Honor 97");
-  const [eventDate, setEventDate] = useState("Saturday, July 25");
-  const [eventVenue, setEventVenue] = useState("AC Brase Arena");
-  const [eventStartTime, setEventStartTime] = useState("7:00 PM");
-  const [eventDateTime, setEventDateTime] = useState("2026-07-25T19:00");
-  const [entryFee, setEntryFee] = useState("5");
-  const [picksOpen, setPicksOpen] = useState(true);
-  const [eventStatus, setEventStatus] = useState<EventStatus>("open");
-  const [authenticated, setAuthenticated] = useState(false);
-  const [password, setPassword] = useState("");
-
-  const [firstPlacePercent, setFirstPlacePercent] = useState("70");
-  const [secondPlacePercent, setSecondPlacePercent] = useState("20");
-  const [thirdPlacePercent, setThirdPlacePercent] = useState("10");
-
-  const [fights, setFights] = useState<Fight[]>([]);
-  const [results, setResults] = useState<Result[]>([]);
-  const [tieBreakerRound, setTieBreakerRound] = useState("");
-  const [tieBreakerTime, setTieBreakerTime] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [userId, setUserId] = useState("");
+  const [userEmail, setUserEmail] = useState("");
+  const [events, setEvents] = useState<AdminEvent[]>([]);
+  const [message, setMessage] = useState("");
 
   useEffect(() => {
-    const saved = localStorage.getItem(AUTH_KEY);
+    loadAdminPage();
 
-    if (!saved) return;
-
-    const loginTime = Number(saved);
-
-    if (Date.now() - loginTime < AUTH_TIME_MS) {
-      setAuthenticated(true);
-    } else {
-      localStorage.removeItem(AUTH_KEY);
+    function handleFocus() {
+      loadAdminPage();
     }
+
+    window.addEventListener("focus", handleFocus);
+
+    return () => {
+      window.removeEventListener("focus", handleFocus);
+    };
   }, []);
 
-  useEffect(() => {
-    async function loadEvent() {
-      const { data, error } = await supabase
-        .from("events")
-        .select("event_data, results_data, tiebreaker_data")
-        .eq("id", 1)
-        .single();
+  async function loadAdminPage() {
+    setLoading(true);
+    setMessage("");
 
-      if (error) {
-        console.error("Supabase load error:", error);
-        loadedRef.current = true;
+    const { data: userData } = await supabase.auth.getUser();
+    const user = userData.user;
+
+    if (!user) {
+      setUserId("");
+      setUserEmail("");
+      setEvents([]);
+      setLoading(false);
+      return;
+    }
+
+    setUserId(user.id);
+    setUserEmail(user.email || "");
+
+    const { data: ownedEvents, error: ownedError } = await supabase
+      .from("events")
+      .select("id, event_data, created_by, updated_at")
+      .eq("created_by", user.id)
+      .order("updated_at", { ascending: false });
+
+    if (ownedError) {
+      setMessage(ownedError.message);
+      setLoading(false);
+      return;
+    }
+
+    const { data: adminRows, error: adminRowsError } = await supabase
+      .from("event_admins")
+      .select("event_id")
+      .eq("user_id", user.id);
+
+    if (adminRowsError) {
+      setMessage(adminRowsError.message);
+      setLoading(false);
+      return;
+    }
+
+    const sharedEventIds =
+      adminRows
+        ?.map((row: { event_id: number | string }) => Number(row.event_id))
+        .filter((eventId: number) => !Number.isNaN(eventId)) || [];
+
+    let sharedEvents: any[] = [];
+
+    if (sharedEventIds.length > 0) {
+      const { data: sharedData, error: sharedError } = await supabase
+        .from("events")
+        .select("id, event_data, created_by, updated_at")
+        .in("id", sharedEventIds)
+        .order("updated_at", { ascending: false });
+
+      if (sharedError) {
+        setMessage(sharedError.message);
+        setLoading(false);
         return;
       }
 
-      if (data?.event_data) {
-        const event = data.event_data;
-
-        setEventName(event.eventName ?? "Cage Of Honor 97");
-        setEventDate(event.eventDate ?? "Saturday, July 25");
-        setEventVenue(event.eventVenue ?? "AC Brase Arena");
-        setEventStartTime(event.eventStartTime ?? "7:00 PM");
-        setEventDateTime(event.eventDateTime ?? "2026-07-25T19:00");
-        setEntryFee(event.entryFee ?? "5");
-        setPicksOpen(event.picksOpen ?? true);
-        setEventStatus(event.eventStatus ?? "open");
-        setFirstPlacePercent(event.firstPlacePercent ?? "70");
-        setSecondPlacePercent(event.secondPlacePercent ?? "20");
-        setThirdPlacePercent(event.thirdPlacePercent ?? "10");
-        setFights(event.fights ?? []);
-      }
-
-      if (data?.results_data) {
-        setResults(data.results_data);
-      }
-
-      if (data?.tiebreaker_data) {
-        setTieBreakerRound(data.tiebreaker_data.round || "");
-        setTieBreakerTime(data.tiebreaker_data.time || "");
-      }
-
-      loadedRef.current = true;
+      sharedEvents = sharedData || [];
     }
 
-    loadEvent();
-  }, []);
+    const combinedMap = new Map<number, AdminEvent>();
 
-  useEffect(() => {
-    if (!loadedRef.current) return;
-
-    async function saveEvent() {
-      const eventData = {
-        eventName,
-        eventDate,
-        eventVenue,
-        eventStartTime,
-        eventDateTime,
-        entryFee,
-        picksOpen,
-        eventStatus,
-        firstPlacePercent,
-        secondPlacePercent,
-        thirdPlacePercent,
-        fights,
-      };
-
-      const { error } = await supabase.from("events").upsert({
-        id: 1,
-        event_data: eventData,
-        results_data: results,
-        tiebreaker_data: {
-          round: tieBreakerRound,
-          time: tieBreakerTime,
-        },
-        updated_at: new Date().toISOString(),
-      });
-
-      if (error) {
-        console.error("Supabase save error:", error);
-      } else {
-        console.log("Saved event/results to Supabase");
-      }
-    }
-
-    saveEvent();
-  }, [
-    eventName,
-    eventDate,
-    eventVenue,
-    eventStartTime,
-    eventDateTime,
-    entryFee,
-    picksOpen,
-    eventStatus,
-    firstPlacePercent,
-    secondPlacePercent,
-    thirdPlacePercent,
-    fights,
-    results,
-    tieBreakerRound,
-    tieBreakerTime,
-  ]);
-
-  useEffect(() => {
-    if (!loadedRef.current) return;
-
-    const fixedResults = fights.map((_, index) => {
-      return (
-        results[index] || {
-          winner: "",
-          method: "",
-          round: "",
-        }
-      );
+    (ownedEvents || []).forEach((row: any) => {
+      combinedMap.set(row.id, buildAdminEvent(row, user.id));
     });
 
-    setResults(fixedResults);
-  }, [fights.length]);
+    sharedEvents.forEach((row: any) => {
+      if (!combinedMap.has(row.id)) {
+        combinedMap.set(row.id, buildAdminEvent(row, user.id));
+      }
+    });
 
-  function setStatus(status: EventStatus) {
-    setEventStatus(status);
+    const sortedEvents = Array.from(combinedMap.values()).sort((a, b) => {
+      if (a.role === b.role) {
+        return b.id - a.id;
+      }
 
-    if (status === "open") {
-      setPicksOpen(true);
-    }
+      return a.role === "owner" ? -1 : 1;
+    });
 
-    if (status === "locked" || status === "complete") {
-      setPicksOpen(false);
-    }
+    setEvents(sortedEvents);
+    setLoading(false);
   }
 
-  function addFight() {
-    if (fights.length >= 20) {
-      alert("You can only add up to 20 fights.");
+  function buildAdminEvent(row: any, currentUserId: string): AdminEvent {
+    const event = row.event_data || {};
+
+    return {
+      id: Number(row.id),
+      name: event.eventName || "Untitled Event",
+      code: event.eventCode || "",
+      sport: event.sport || "mma",
+      date: event.eventDate || "",
+      venue: event.eventVenue || "",
+      status: event.eventStatus || "open",
+      picksOpen: event.picksOpen ?? true,
+      fightsCount: Array.isArray(event.fights) ? event.fights.length : 0,
+      visibility: event.visibility === "private" ? "private" : "public",
+      role: row.created_by === currentUserId ? "owner" : "admin",
+      createdBy: row.created_by || null,
+    };
+  }
+
+  function openEvent(event: AdminEvent) {
+    setAdminActiveEvent(event.id);
+    setActiveEvent(event.id, event.code);
+  }
+
+  async function deleteEvent(event: AdminEvent) {
+    setMessage("");
+
+    if (event.role !== "owner") {
+      setMessage("Only the original event owner can delete this event.");
       return;
     }
 
-    setFights([
-      ...fights,
-      {
-        fighterA: "",
-        fighterB: "",
-        weightClass: "",
-        rounds: "3",
-      },
-    ]);
-  }
-
-  function updateFight(index: number, field: keyof Fight, value: string) {
-    const updated = [...fights];
-
-    updated[index] = {
-      ...updated[index],
-      [field]: value,
-    };
-
-    setFights(updated);
-  }
-
-  function removeFight(index: number) {
-    const confirmRemove = confirm(`Remove Fight ${index + 1}?`);
-
-    if (!confirmRemove) return;
-
-    setFights(fights.filter((_, fightIndex) => fightIndex !== index));
-    setResults(results.filter((_, resultIndex) => resultIndex !== index));
-  }
-
-  function updateResult(index: number, field: keyof Result, value: string) {
-    if (eventStatus === "complete") {
-      alert("This event is complete. Change the status if you need to edit results.");
+    if (event.status !== "finished") {
+      setMessage("Set Admin Status to Finished before deleting this event.");
       return;
     }
 
-    const updated = [...results];
-
-    updated[index] = {
-      ...updated[index],
-      [field]: value,
-    };
-
-    setResults(updated);
-  }
-
-  function clearEvent() {
-    const confirmClear = confirm(
-      "Are you sure? This will archive this event, then clear fights, picks, results, and leaderboard?"
+    const confirmed = window.confirm(
+      `Delete "${event.name}" and all submitted picks? This cannot be undone.`
     );
 
-    if (!confirmClear) return;
+    if (!confirmed) return;
 
-    const existingArchive = JSON.parse(
-      localStorage.getItem(ARCHIVE_KEY) || "[]"
+    const { error: picksError } = await supabase
+      .from("picks")
+      .delete()
+      .eq("event_id", event.id);
+
+    if (picksError) {
+      setMessage(picksError.message);
+      return;
+    }
+
+    const { error: eventError } = await supabase
+      .from("events")
+      .delete()
+      .eq("id", event.id);
+
+    if (eventError) {
+      setMessage(eventError.message);
+      return;
+    }
+
+    clearAdminActiveEvent();
+
+    localStorage.removeItem("pickem-hub-active-event-id");
+    localStorage.removeItem("pickem-hub-active-event-code");
+
+    window.dispatchEvent(
+      new Event("pickem-hub-admin-events-changed")
     );
 
-    const archivedEvent = {
-      eventName,
-      eventDate,
-      eventVenue,
-      eventStartTime,
-      eventDateTime,
-      entryFee,
-      eventStatus,
-      firstPlacePercent,
-      secondPlacePercent,
-      thirdPlacePercent,
-      fights,
-      picks: JSON.parse(localStorage.getItem(PICKS_KEY) || "[]"),
-      results,
-      tiebreaker: {
-        round: tieBreakerRound,
-        time: tieBreakerTime,
-      },
-      archivedAt: new Date().toISOString(),
-    };
+    setEvents((currentEvents) =>
+      currentEvents.filter(
+        (currentEvent) => currentEvent.id !== event.id
+      )
+    );
 
-    existingArchive.unshift(archivedEvent);
-    localStorage.setItem(ARCHIVE_KEY, JSON.stringify(existingArchive));
-
-    setEventName("Cage Of Honor 97");
-    setEventDate("Saturday, July 25");
-    setEventVenue("AC Brase Arena");
-    setEventStartTime("7:00 PM");
-    setEventDateTime("2026-07-25T19:00");
-    setEntryFee("5");
-    setPicksOpen(true);
-    setEventStatus("open");
-    setFirstPlacePercent("70");
-    setSecondPlacePercent("20");
-    setThirdPlacePercent("10");
-    setFights([]);
-    setResults([]);
-    setTieBreakerRound("");
-    setTieBreakerTime("");
-
-    localStorage.removeItem(PICKS_KEY);
-    localStorage.removeItem(RESULTS_KEY);
-    localStorage.removeItem(TIEBREAKER_KEY);
-
-    alert("Event archived and cleared.");
+    setMessage(`Deleted ${event.name}.`);
   }
 
-  if (!authenticated) {
+  if (loading) {
     return (
-      <main className="min-h-screen bg-[#050b14] text-white">
-        <div className="mx-auto flex min-h-screen max-w-md items-center justify-center bg-[#07111f] p-4">
-          <div className="w-full rounded-2xl border border-blue-900 bg-[#0b1d35] p-6">
-            <h1 className="text-2xl font-black">Admin Login</h1>
-
-            <input
-              type="password"
-              inputMode="numeric"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              placeholder="Password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="mt-4 w-full rounded-xl border border-blue-900 bg-[#07111f] p-3"
-            />
-
-            <button
-              type="button"
-              onClick={() => {
-                if (password.trim() === ADMIN_PASSWORD) {
-                  localStorage.setItem(AUTH_KEY, Date.now().toString());
-                  setAuthenticated(true);
-                } else {
-                  alert("Incorrect password");
-                }
-              }}
-              className="mt-4 w-full rounded-xl bg-blue-600 p-3 font-black text-white"
-            >
-              Login
-            </button>
+      <main className="min-h-screen bg-[#070707] text-white">
+        <div className="mx-auto min-h-screen max-w-md bg-[#0d0d0d] px-4 pb-40 pt-6">
+          <div className="rounded-3xl border border-white/10 bg-[#151515] p-6 text-center">
+            <p className="font-black text-zinc-400">
+              Loading admin...
+            </p>
           </div>
+
+          <BottomNav active="admin" />
+        </div>
+      </main>
+    );
+  }
+
+  if (!userId) {
+    return (
+      <main className="min-h-screen bg-[#070707] text-white">
+        <div className="mx-auto min-h-screen max-w-md bg-[#0d0d0d] px-4 pb-40 pt-6">
+          <section className="rounded-3xl border border-[#d6a84f]/30 bg-gradient-to-br from-[#1c1608] via-[#111111] to-black p-6 text-center shadow-2xl shadow-black/40">
+            <p className="text-xs font-black uppercase tracking-[0.3em] text-[#d6a84f]">
+              Admin
+            </p>
+
+            <h1 className="mt-3 text-4xl font-black leading-none tracking-tight">
+              Log In Required
+            </h1>
+
+            <p className="mt-3 text-sm font-bold leading-6 text-zinc-500">
+              Log in or create an account before managing events.
+            </p>
+
+            <a
+              href="/login"
+              className="mt-5 block rounded-2xl bg-[#d6a84f] p-4 text-center font-black text-black active:scale-[0.98]"
+            >
+              Log In / Create Account
+            </a>
+          </section>
+
+          <BottomNav active="profile" />
         </div>
       </main>
     );
   }
 
   return (
-    <main className="min-h-screen bg-[#050b14] text-white">
-      <div className="mx-auto min-h-screen max-w-md bg-[#07111f]">
-        <header className="border-b border-blue-900/50 bg-[#081a33] p-4">
-          <p className="text-xs font-black uppercase tracking-widest text-blue-400">
-            Admin Panel
+    <main className="min-h-screen bg-[#070707] text-white">
+      <div className="mx-auto min-h-screen max-w-md bg-[#0d0d0d] px-4 pb-40 pt-5">
+        <header className="rounded-3xl border border-[#d6a84f]/30 bg-gradient-to-br from-[#1c1608] via-[#111111] to-black p-5 shadow-2xl shadow-black/40">
+          <p className="text-xs font-black uppercase tracking-[0.3em] text-[#d6a84f]">
+            Admin
           </p>
 
-          <div className="mt-1 flex items-center justify-between gap-3">
-            <h1 className="text-2xl font-black">Manage Event</h1>
+          <h1 className="mt-3 text-4xl font-black leading-none tracking-tight">
+            My Events
+          </h1>
 
-            <span
-              className={`shrink-0 rounded px-3 py-1 text-xs font-black ${
-                eventStatus === "open"
-                  ? "bg-green-500 text-black"
-                  : eventStatus === "locked"
-                    ? "bg-red-600 text-white"
-                    : "bg-blue-600 text-white"
-              }`}
-            >
-              {eventStatus === "open"
-                ? "OPEN"
-                : eventStatus === "locked"
-                  ? "LOCKED"
-                  : "COMPLETE"}
-            </span>
-          </div>
+          <p className="mt-2 break-words text-sm font-bold text-zinc-500">
+            Logged in as {userEmail}
+          </p>
+
+          <a
+            href="/admin/mma?new=1"
+            className="mt-5 block rounded-2xl bg-[#d6a84f] p-4 text-center font-black text-black active:scale-[0.98]"
+          >
+            Create New MMA Event
+          </a>
         </header>
 
-        <section className="space-y-4 p-4 pb-40">
-          <div className="rounded-xl border border-blue-900/60 bg-[#0b1d35] p-4">
-            <h2 className="mb-4 text-xl font-black">Pool Settings</h2>
-
-            <label className="mb-2 block text-sm font-bold text-slate-300">
-              Event Name
-            </label>
-            <input
-              className="mb-3 w-full rounded-xl border border-blue-900 bg-[#07111f] p-3 text-white"
-              value={eventName}
-              onChange={(e) => setEventName(e.target.value)}
-              placeholder="Cage Of Honor 97"
-            />
-
-            <label className="mb-2 block text-sm font-bold text-slate-300">
-              Event Date
-            </label>
-            <input
-              className="mb-3 w-full rounded-xl border border-blue-900 bg-[#07111f] p-3 text-white"
-              value={eventDate}
-              onChange={(e) => setEventDate(e.target.value)}
-              placeholder="Saturday, July 25"
-            />
-
-            <label className="mb-2 block text-sm font-bold text-slate-300">
-              Venue
-            </label>
-            <input
-              className="mb-3 w-full rounded-xl border border-blue-900 bg-[#07111f] p-3 text-white"
-              value={eventVenue}
-              onChange={(e) => setEventVenue(e.target.value)}
-              placeholder="AC Brase Arena"
-            />
-
-            <label className="mb-2 block text-sm font-bold text-slate-300">
-              First Fight Time
-            </label>
-            <input
-              className="mb-3 w-full rounded-xl border border-blue-900 bg-[#07111f] p-3 text-white"
-              value={eventStartTime}
-              onChange={(e) => setEventStartTime(e.target.value)}
-              placeholder="7:00 PM"
-            />
-
-            <label className="mb-2 block text-sm font-bold text-slate-300">
-              Countdown Date & Time
-            </label>
-            <input
-              type="datetime-local"
-              className="mb-3 w-full rounded-xl border border-blue-900 bg-[#07111f] p-3 text-white"
-              value={eventDateTime}
-              onChange={(e) => setEventDateTime(e.target.value)}
-            />
-
-            <label className="mb-2 block text-sm font-bold text-slate-300">
-              Entry Fee
-            </label>
-            <input
-              className="w-full rounded-xl border border-blue-900 bg-[#07111f] p-3 text-white"
-              value={entryFee}
-              onChange={(e) => setEntryFee(e.target.value)}
-              type="number"
-              placeholder="5"
-            />
-
-            <div className="mt-4 rounded-xl border border-blue-900/60 bg-[#07111f] p-3">
-              <h3 className="mb-3 font-black">Payout Split</h3>
-
-              <div className="grid grid-cols-3 gap-2">
-                <div>
-                  <label className="mb-1 block text-xs text-slate-400">
-                    1st %
-                  </label>
-                  <input
-                    type="number"
-                    value={firstPlacePercent}
-                    onChange={(e) => setFirstPlacePercent(e.target.value)}
-                    className="w-full rounded-xl border border-blue-900 bg-[#0b1d35] p-3 text-white"
-                  />
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-xs text-slate-400">
-                    2nd %
-                  </label>
-                  <input
-                    type="number"
-                    value={secondPlacePercent}
-                    onChange={(e) => setSecondPlacePercent(e.target.value)}
-                    className="w-full rounded-xl border border-blue-900 bg-[#0b1d35] p-3 text-white"
-                  />
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-xs text-slate-400">
-                    3rd %
-                  </label>
-                  <input
-                    type="number"
-                    value={thirdPlacePercent}
-                    onChange={(e) => setThirdPlacePercent(e.target.value)}
-                    className="w-full rounded-xl border border-blue-900 bg-[#0b1d35] p-3 text-white"
-                  />
-                </div>
-              </div>
-
-              <p className="mt-2 text-xs text-slate-400">
-                Recommended total: 100%
-              </p>
-            </div>
-
-            <div className="mt-4 rounded-xl border border-blue-900/60 bg-[#07111f] p-3">
-              <p className="mb-3 font-black">Event Status</p>
-
-              <div className="grid grid-cols-3 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setStatus("open")}
-                  className={`rounded-xl p-3 font-black ${
-                    eventStatus === "open"
-                      ? "bg-green-500 text-black"
-                      : "bg-[#0b1d35] text-slate-300"
-                  }`}
-                >
-                  Open
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setStatus("locked")}
-                  className={`rounded-xl p-3 font-black ${
-                    eventStatus === "locked"
-                      ? "bg-red-600 text-white"
-                      : "bg-[#0b1d35] text-slate-300"
-                  }`}
-                >
-                  Locked
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setStatus("complete")}
-                  className={`rounded-xl p-3 font-black ${
-                    eventStatus === "complete"
-                      ? "bg-blue-600 text-white"
-                      : "bg-[#0b1d35] text-slate-300"
-                  }`}
-                >
-                  Complete
-                </button>
-              </div>
-
-              <p className="mt-3 text-sm text-slate-400">
-                {eventStatus === "open"
-                  ? "Players can submit or update picks."
-                  : eventStatus === "locked"
-                    ? "Picks are locked. Enter results now."
-                    : "Event is complete. Results are frozen."}
-              </p>
-            </div>
+        {message && (
+          <div className="mt-5 rounded-2xl border border-[#d6a84f]/30 bg-black/60 p-4 text-sm font-bold leading-6 text-[#d6a84f]">
+            {message}
           </div>
+        )}
 
-          <div className="rounded-xl border border-blue-900/60 bg-[#0b1d35] p-4">
-            <div className="mb-4 flex items-center justify-between">
-              <h2 className="text-xl font-black">Fight Card</h2>
-              <span className="text-sm font-bold text-slate-400">
-                {fights.length}/20
-              </span>
-            </div>
+        <section className="mt-5 rounded-3xl border border-white/10 bg-[#151515] p-5 shadow-xl shadow-black/30">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-black uppercase tracking-[0.25em] text-[#d6a84f]">
+                Event List
+              </p>
 
-            <div className="space-y-3">
-              {fights.length === 0 && (
-                <div className="rounded-xl border border-blue-900/60 bg-[#07111f] p-4 text-center text-slate-400">
-                  No fights added yet.
-                </div>
-              )}
-
-              {fights.map((fight, index) => (
-                <div
-                  key={index}
-                  className="rounded-xl border border-blue-900/60 bg-[#07111f] p-3"
-                >
-                  <div className="mb-3 flex items-center justify-between">
-                    <p className="font-black">Fight {index + 1}</p>
-
-                    <button
-                      type="button"
-                      onClick={() => removeFight(index)}
-                      className="text-sm font-bold text-red-400"
-                    >
-                      Remove
-                    </button>
-                  </div>
-
-                  <input
-                    className="mb-2 w-full rounded-xl border border-blue-900 bg-[#0b1d35] p-3 text-white"
-                    placeholder="Fighter 1"
-                    value={fight.fighterA}
-                    onChange={(e) =>
-                      updateFight(index, "fighterA", e.target.value)
-                    }
-                  />
-
-                  <input
-                    className="mb-2 w-full rounded-xl border border-blue-900 bg-[#0b1d35] p-3 text-white"
-                    placeholder="Fighter 2"
-                    value={fight.fighterB}
-                    onChange={(e) =>
-                      updateFight(index, "fighterB", e.target.value)
-                    }
-                  />
-
-                  <input
-                    className="mb-2 w-full rounded-xl border border-blue-900 bg-[#0b1d35] p-3 text-white"
-                    placeholder="Weight Class"
-                    value={fight.weightClass}
-                    onChange={(e) =>
-                      updateFight(index, "weightClass", e.target.value)
-                    }
-                  />
-
-                  <select
-                    className="w-full rounded-xl border border-blue-900 bg-[#0b1d35] p-3 text-white"
-                    value={fight.rounds}
-                    onChange={(e) =>
-                      updateFight(index, "rounds", e.target.value)
-                    }
-                  >
-                    <option value="3">3 Rounds</option>
-                    <option value="5">5 Rounds</option>
-                  </select>
-                </div>
-              ))}
+              <h2 className="mt-2 text-2xl font-black">
+                {events.length} Event{events.length === 1 ? "" : "s"}
+              </h2>
             </div>
 
             <button
               type="button"
-              onClick={addFight}
-              className="mt-4 w-full rounded-xl bg-blue-600 p-4 font-black text-white"
+              onClick={loadAdminPage}
+              className="rounded-2xl border border-white/10 px-4 py-3 text-sm font-black text-zinc-400 active:scale-[0.98]"
             >
-              + Add Fight
+              Refresh
             </button>
           </div>
 
-          <div className="rounded-xl border border-green-900 bg-[#0b1d35] p-4">
-            <h2 className="mb-4 text-xl font-black text-green-400">
-              Fight Results
-            </h2>
+          <div className="mt-5 space-y-4">
+            {events.length === 0 && (
+              <div className="rounded-2xl border border-white/10 bg-black/50 p-5 text-center">
+                <p className="text-lg font-black">
+                  No events yet
+                </p>
 
-            <div className="mb-5 rounded-xl border border-green-900 bg-[#07111f] p-3">
-              <h3 className="mb-3 font-black text-green-400">
-                Main Event Tiebreaker Result
-              </h3>
+                <p className="mt-2 text-sm font-bold leading-6 text-zinc-500">
+                  Create your first event, or ask another owner to add you as an
+                  admin.
+                </p>
+              </div>
+            )}
 
-              <label className="mb-1 block text-sm font-bold text-slate-300">
-                Round
-              </label>
-              <select
-                disabled={eventStatus === "complete"}
-                className="mb-3 w-full rounded-xl border border-blue-900 bg-[#0b1d35] p-3 text-white disabled:opacity-50"
-                value={tieBreakerRound}
-                onChange={(e) => setTieBreakerRound(e.target.value)}
+            {events.map((event) => (
+              <div
+                key={event.id}
+                className="rounded-2xl border border-white/10 bg-black/50 p-4"
               >
-                <option value="">Select Round</option>
-                <option value="1">Round 1</option>
-                <option value="2">Round 2</option>
-                <option value="3">Round 3</option>
-                <option value="4">Round 4</option>
-                <option value="5">Round 5</option>
-              </select>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`rounded-full px-2 py-1 text-[10px] font-black uppercase tracking-widest ${
+                          event.role === "owner"
+                            ? "bg-[#d6a84f] text-black"
+                            : "bg-cyan-500/20 text-cyan-300"
+                        }`}
+                      >
+                        {event.role}
+                      </span>
 
-              <label className="mb-1 block text-sm font-bold text-slate-300">
-                Time Remaining
-              </label>
-              <input
-                disabled={eventStatus === "complete"}
-                className="w-full rounded-xl border border-blue-900 bg-[#0b1d35] p-3 text-white disabled:opacity-50"
-                placeholder=""
-                value={tieBreakerTime}
-                onChange={(e) => setTieBreakerTime(e.target.value)}
-              />
-            </div>
+                      <span
+                        className={`rounded-full px-2 py-1 text-[10px] font-black uppercase tracking-widest ${
+                          event.visibility === "private"
+                            ? "bg-purple-500/20 text-purple-300"
+                            : "bg-blue-500/20 text-blue-300"
+                        }`}
+                      >
+                        {event.visibility}
+                      </span>
+                    </div>
 
-            <div className="space-y-3">
-              {fights.length === 0 && (
-                <div className="rounded-xl border border-blue-900/60 bg-[#07111f] p-4 text-center text-slate-400">
-                  Add fights before entering results.
+                    <p className="mt-3 break-words text-xl font-black">
+                      {event.name}
+                    </p>
+
+                    <p className="mt-2 text-sm font-bold text-zinc-500">
+                      {event.date || "Date not set"}
+                    </p>
+
+                    <p className="mt-1 text-sm font-bold text-zinc-600">
+                      {event.venue || "Venue not set"}
+                    </p>
+                  </div>
+
+                  <span
+                    className={`shrink-0 rounded-full px-3 py-1 text-xs font-black ${
+                      event.picksOpen
+                        ? "bg-green-400 text-black"
+                        : "bg-red-600 text-white"
+                    }`}
+                  >
+                    {event.picksOpen ? "OPEN" : "LOCKED"}
+                  </span>
                 </div>
-              )}
 
-              {fights.map((fight, index) => (
-                <div
-                  key={index}
-                  className="rounded-xl border border-blue-900/60 bg-[#07111f] p-3"
-                >
-                  <p className="mb-3 font-black">
-                    Fight {index + 1}: {fight.fighterA || "Fighter 1"} vs{" "}
-                    {fight.fighterB || "Fighter 2"}
-                  </p>
+                {event.visibility === "private" && (
+                  <div className="mt-4 rounded-2xl border border-purple-500/20 bg-purple-500/10 p-3">
+                    <p className="text-xs font-bold leading-5 text-purple-300">
+                      Hidden from the public event list. Players need the event
+                      code to join.
+                    </p>
+                  </div>
+                )}
 
-                  <label className="mb-1 block text-sm font-bold text-slate-300">
-                    Winner
-                  </label>
-                  <select
-                    disabled={eventStatus === "complete"}
-                    className="mb-3 w-full rounded-xl border border-blue-900 bg-[#0b1d35] p-3 text-white disabled:opacity-50"
-                    value={results[index]?.winner || ""}
-                    onChange={(e) =>
-                      updateResult(index, "winner", e.target.value)
-                    }
-                  >
-                    <option value="">No result yet</option>
-                    <option value={fight.fighterA}>{fight.fighterA}</option>
-                    <option value={fight.fighterB}>{fight.fighterB}</option>
-                  </select>
+                <div className="mt-4 grid grid-cols-3 gap-2">
+                  <StatBox
+                    label="Code"
+                    value={event.code || "-"}
+                    highlight
+                  />
 
-                  <label className="mb-1 block text-sm font-bold text-slate-300">
-                    Method
-                  </label>
-                  <select
-                    disabled={eventStatus === "complete"}
-                    className="mb-3 w-full rounded-xl border border-blue-900 bg-[#0b1d35] p-3 text-white disabled:opacity-50"
-                    value={results[index]?.method || ""}
-                    onChange={(e) =>
-                      updateResult(index, "method", e.target.value)
-                    }
-                  >
-                    <option value="">No result yet</option>
-                    <option value="K.O/T.K.O">K.O/T.K.O</option>
-                    <option value="Submission">Submission</option>
-                    <option value="Decision">Decision</option>
-                  </select>
+                  <StatBox
+                    label="Fights"
+                    value={String(event.fightsCount)}
+                  />
 
-                  <label className="mb-1 block text-sm font-bold text-slate-300">
-                    Round
-                  </label>
-                  <select
-                    disabled={eventStatus === "complete"}
-                    className="w-full rounded-xl border border-blue-900 bg-[#0b1d35] p-3 text-white disabled:opacity-50"
-                    value={results[index]?.round || ""}
-                    onChange={(e) =>
-                      updateResult(index, "round", e.target.value)
-                    }
-                  >
-                    <option value="">No result yet</option>
-                    <option value="1">Round 1</option>
-                    <option value="2">Round 2</option>
-                    <option value="3">Round 3</option>
-                    <option value="4">Round 4</option>
-                    <option value="5">Round 5</option>
-                  </select>
+                  <StatBox
+                    label="Status"
+                    value={event.status}
+                  />
                 </div>
-              ))}
-            </div>
+
+                <div className="mt-4 grid grid-cols-2 gap-3">
+                  <a
+                    href="/admin/mma"
+                    onClick={() => openEvent(event)}
+                    className="rounded-2xl bg-[#d6a84f] p-4 text-center font-black text-black active:scale-[0.98]"
+                  >
+                    Open Event
+                  </a>
+
+                  <a
+                    href="/admin/picks"
+                    onClick={() => openEvent(event)}
+                    className="rounded-2xl border border-[#d6a84f]/30 p-4 text-center font-black text-[#d6a84f] active:scale-[0.98]"
+                  >
+                    Picks
+                  </a>
+
+                  <a
+                    href="/results"
+                    onClick={() => openEvent(event)}
+                    className="rounded-2xl border border-white/10 p-4 text-center font-black text-zinc-400 active:scale-[0.98]"
+                  >
+                    Results
+                  </a>
+
+                  {event.role === "owner" &&
+                  event.status === "finished" ? (
+                    <button
+                      type="button"
+                      onClick={() => deleteEvent(event)}
+                      className="rounded-2xl border border-red-500/40 p-4 text-center font-black text-red-300 active:scale-[0.98]"
+                    >
+                      Delete
+                    </button>
+                  ) : (
+                    <div className="rounded-2xl border border-white/10 p-4 text-center text-xs font-black leading-5 text-zinc-600">
+                      {event.role === "owner"
+                        ? "Finish event to delete"
+                        : "Owner can delete"}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
           </div>
-
-          <button
-            type="button"
-            onClick={clearEvent}
-            className="w-full rounded-xl bg-red-600 p-4 font-black text-white"
-          >
-            Archive & Clear Event
-          </button>
-
-          <a
-            href="/"
-            className="block rounded-xl border border-blue-900 p-4 text-center font-bold text-blue-400"
-          >
-            Back to App
-          </a>
         </section>
 
-        <BottomNav active="home" />
+        <BottomNav active="admin" />
       </div>
     </main>
+  );
+}
+
+function StatBox({
+  label,
+  value,
+  highlight = false,
+}: {
+  label: string;
+  value: string;
+  highlight?: boolean;
+}) {
+  return (
+    <div className="rounded-2xl border border-white/10 bg-[#151515] p-3 text-center">
+      <p className="text-[10px] font-black uppercase tracking-widest text-zinc-600">
+        {label}
+      </p>
+
+      <p
+        className={`mt-2 break-words text-sm font-black ${
+          highlight ? "text-[#d6a84f]" : "text-white"
+        }`}
+      >
+        {value}
+      </p>
+    </div>
   );
 }

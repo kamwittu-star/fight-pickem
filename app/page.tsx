@@ -4,220 +4,122 @@ import { useEffect, useState } from "react";
 import BottomNav from "./components/BottomNav";
 import { supabase } from "./lib/supabase";
 
-const PICKS_KEY = "fight-pickem-picks";
-
 export default function HomePage() {
-  const [eventName, setEventName] = useState("Cage Of Honor 97");
-  const [eventDate, setEventDate] = useState("Saturday, July 25");
-  const [eventVenue, setEventVenue] = useState("AC Brase Arena");
-  const [eventStartTime, setEventStartTime] = useState("7:00 PM");
-  const [eventDateTime, setEventDateTime] = useState("2026-07-25T19:00");
-  const [entryFee, setEntryFee] = useState("0");
-  const [fightCount, setFightCount] = useState(0);
-  const [playerCount, setPlayerCount] = useState(0);
-  const [picksOpen, setPicksOpen] = useState(true);
-  const [timeLeft, setTimeLeft] = useState("");
+  const [loggedIn, setLoggedIn] = useState(false);
 
   useEffect(() => {
-    async function loadData() {
-      const { data, error } = await supabase
-        .from("events")
-        .select("event_data")
-        .eq("id", 1)
-        .single();
+    async function checkUser() {
+      const { data } = await supabase.auth.getUser();
+      const user = data.user;
 
-      if (error) {
-        console.error("Supabase load error:", error);
-      }
-
-      if (data?.event_data) {
-        const event = data.event_data;
-
-        setEventName(event.eventName || "Cage Of Honor 97");
-        setEventDate(event.eventDate || "Saturday, July 25");
-        setEventVenue(event.eventVenue || "AC Brase Arena");
-        setEventStartTime(event.eventStartTime || "7:00 PM");
-        setEventDateTime(event.eventDateTime || "2026-07-25T19:00");
-        setEntryFee(event.entryFee || "0");
-        setFightCount(event.fights?.length || 0);
-        setPicksOpen(event.picksOpen ?? true);
-      }
-
-      const savedPicks = localStorage.getItem(PICKS_KEY);
-      const entries = savedPicks ? JSON.parse(savedPicks) : [];
-      setPlayerCount(entries.length);
+      setLoggedIn(!!user);
     }
 
-    loadData();
+    checkUser();
 
-    window.addEventListener("focus", loadData);
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange(() => {
+      checkUser();
+    });
 
-    const refresh = setInterval(loadData, 5000);
+    window.addEventListener("focus", checkUser);
 
     return () => {
-      window.removeEventListener("focus", loadData);
-      clearInterval(refresh);
+      subscription.unsubscribe();
+      window.removeEventListener("focus", checkUser);
     };
   }, []);
 
-  useEffect(() => {
-    function updateCountdown() {
-      const eventDate = new Date(eventDateTime);
-      const now = new Date();
-
-      const difference = eventDate.getTime() - now.getTime();
-
-      if (difference <= 0) {
-        setTimeLeft("Event Started");
-        return;
-      }
-
-      const days = Math.floor(difference / (1000 * 60 * 60 * 24));
-      const hours = Math.floor((difference / (1000 * 60 * 60)) % 24);
-      const minutes = Math.floor((difference / (1000 * 60)) % 60);
-      const seconds = Math.floor((difference / 1000) % 60);
-
-      setTimeLeft(`${days}d ${hours}h ${minutes}m ${seconds}s`);
-    }
-
-    updateCountdown();
-
-    const timer = setInterval(updateCountdown, 1000);
-
-    return () => clearInterval(timer);
-  }, [eventDateTime]);
-
-  const pot = Number(entryFee || 0) * playerCount;
-
   return (
-    <main className="min-h-screen bg-[#050b14] text-white">
-      <div className="mx-auto min-h-screen max-w-md bg-[#07111f] p-4 pb-40">
-        <div className="rounded-2xl border border-blue-900/60 bg-[#0b1d35] p-5">
-          <p className="text-xs font-black uppercase tracking-widest text-blue-400">
-            Upcoming Event
+    <main className="min-h-screen bg-[#070707] text-white">
+      <div className="mx-auto min-h-screen max-w-md bg-[#0d0d0d] px-4 pb-40 pt-6">
+        <section className="rounded-3xl border border-[#d6a84f]/30 bg-gradient-to-br from-[#1c1608] via-[#111111] to-black p-6 text-center shadow-2xl shadow-black/40">
+          <div className="mx-auto flex h-28 w-28 items-center justify-center rounded-[2rem] border border-[#d6a84f]/50 bg-black shadow-xl shadow-yellow-950/30">
+            <div className="flex h-20 w-20 items-center justify-center rounded-3xl bg-[#d6a84f] text-4xl font-black tracking-tighter text-black">
+              PH
+            </div>
+          </div>
+
+          <h1 className="mt-6 text-5xl font-black leading-none tracking-tight">
+            Pick’em Hub
+          </h1>
+
+          <p className="mt-3 text-sm font-bold leading-6 text-zinc-400">
+            Create events, join groups, make picks, and compete with your crew.
           </p>
-
-          <div className="mt-1 flex items-center justify-between gap-3">
-            <h1 className="text-3xl font-black">{eventName}</h1>
-
-            <span
-              className={`shrink-0 rounded px-3 py-1 text-xs font-black ${
-                picksOpen ? "bg-green-500 text-black" : "bg-red-600 text-white"
-              }`}
-            >
-              {picksOpen ? "OPEN" : "LOCKED"}
-            </span>
-          </div>
-
-          <p className="mt-2 text-sm font-bold text-slate-300">
-            {eventDate} • {eventVenue}
-          </p>
-
-          <p className="text-sm font-bold text-slate-400">
-            First fight at {eventStartTime}
-          </p>
-
-          <div className="mt-4 rounded-xl bg-[#07111f] p-4 text-center">
-            <p className="text-xs font-bold uppercase text-slate-400">
-              Picks Close In
-            </p>
-
-            <p className="text-2xl font-black text-green-400">{timeLeft}</p>
-          </div>
-        </div>
-
-        <section className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <div className="rounded-xl border border-blue-900/60 bg-[#0b1d35] p-3 text-center">
-            <p className="text-xs text-slate-400">Entry</p>
-            <p className="text-2xl font-black">${entryFee}</p>
-          </div>
-
-          <div className="rounded-xl border border-blue-900/60 bg-[#0b1d35] p-3 text-center">
-            <p className="text-xs text-slate-400">Pot</p>
-            <p className="text-2xl font-black text-green-400">${pot}</p>
-          </div>
-
-          <div className="rounded-xl border border-blue-900/60 bg-[#0b1d35] p-3 text-center">
-            <p className="text-xs text-slate-400">Players</p>
-            <p className="text-2xl font-black">{playerCount}</p>
-          </div>
-
-          <div className="rounded-xl border border-blue-900/60 bg-[#0b1d35] p-3 text-center">
-            <p className="text-xs text-slate-400">Fights</p>
-            <p className="text-2xl font-black">{fightCount}</p>
-          </div>
         </section>
 
-        <section className="mt-5 space-y-3 pb-32">
+        <section className="mt-6 space-y-3">
           <a
-            href="/picks"
-            className="block rounded-2xl bg-blue-600 p-5 font-black text-white"
+            href="/admin/mma?new=1"
+            className="block rounded-2xl bg-[#d6a84f] p-5 text-center text-xl font-black text-black shadow-lg shadow-yellow-950/30 active:scale-[0.98]"
           >
-            🥊 Submit Picks
-            <span className="mt-1 block text-sm font-bold text-blue-100">
-              Pick winners, method, and round
+            Create Event
+            <span className="mt-1 block text-sm font-black opacity-70">
+              Set up a new pick’em
             </span>
           </a>
 
           <a
-            href="/fight-card"
-            className="block rounded-2xl border border-blue-900/60 bg-[#0b1d35] p-5 font-black"
+            href="/join"
+            className="block w-full rounded-2xl border border-[#d6a84f]/30 bg-[#151515] p-5 text-center text-xl font-black text-[#d6a84f] active:scale-[0.98]"
           >
-            📋 Who’s Fighting
-            <span className="mt-1 block text-sm font-bold text-slate-400">
-              View the full fight card
+            Join Event
+            <span className="mt-1 block text-sm font-black text-zinc-500">
+              Enter an event or group code
             </span>
           </a>
 
-          <a
-            href="/submissions"
-            className="block rounded-2xl border border-blue-900/60 bg-[#0b1d35] p-5 font-black"
-          >
-            ✅ Who Submitted
-            <span className="mt-1 block text-sm font-bold text-slate-400">
-              See who has entered picks
-            </span>
-          </a>
+          {!loggedIn && (
+            <a
+              href="/login"
+              className="block rounded-2xl border border-white/10 bg-[#151515] p-5 active:scale-[0.98]"
+            >
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <p className="text-xl font-black">Log In / Create Account</p>
+
+                  <p className="mt-1 text-sm font-bold text-zinc-500">
+                    Save your events and manage your profile
+                  </p>
+                </div>
+
+                <span className="flex h-10 w-10 items-center justify-center rounded-full bg-black text-2xl font-black text-[#d6a84f]">
+                  ›
+                </span>
+              </div>
+            </a>
+          )}
 
           <a
-            href="/entries"
-            className="block rounded-2xl border border-blue-900/60 bg-[#0b1d35] p-5 font-black"
+            href="/mma"
+            className="block rounded-2xl border border-white/10 bg-[#151515] p-5 active:scale-[0.98]"
           >
-            👀 Who Picked What
-            <span className="mt-1 block text-sm font-bold text-slate-400">
-              View every player's picks
-            </span>
-          </a>
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <p className="text-xl font-black">MMA Pick’em</p>
+                <p className="mt-1 text-sm font-bold text-zinc-500">
+                  Search fight cards and make picks
+                </p>
+              </div>
 
-          <a
-            href="/leaderboard"
-            className="block rounded-2xl border border-blue-900/60 bg-[#0b1d35] p-5 font-black"
-          >
-            🏆 Leaderboard
-            <span className="mt-1 block text-sm font-bold text-slate-400">
-              View standings and scores
-            </span>
+              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-black text-2xl font-black text-[#d6a84f]">
+                ›
+              </span>
+            </div>
           </a>
+        </section>
 
-          <a
-            href="/archive"
-            className="block rounded-2xl border border-blue-900/60 bg-[#0b1d35] p-5 font-black"
-          >
-            📂 Previous Events
-            <span className="mt-1 block text-sm font-bold text-slate-400">
-              View archived fight nights
-            </span>
-          </a>
+        <section className="mt-6 rounded-3xl border border-white/10 bg-[#151515] p-5">
+          <p className="text-xs font-black uppercase tracking-[0.25em] text-[#d6a84f]">
+            Pick’em Types
+          </p>
 
-          <a
-            href="/admin"
-            className="block rounded-2xl border border-blue-900/60 bg-[#081a33] p-5 font-black text-blue-400"
-          >
-            ⚙️ Admin
-            <span className="mt-1 block text-sm font-bold text-slate-400">
-              Manage event settings and fights
-            </span>
-          </a>
+          <p className="mt-2 text-sm font-bold leading-6 text-zinc-500">
+            MMA is live now. Football, basketball, baseball, and local events
+            can be added later without changing the main app.
+          </p>
         </section>
 
         <BottomNav active="home" />
